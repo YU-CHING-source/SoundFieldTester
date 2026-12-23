@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.soundfield.tester.model.SignalType
 import com.soundfield.tester.ui.components.OptionPill
 import com.soundfield.tester.ui.components.SectionCard
+import com.soundfield.tester.ui.components.formatFrequencySplit
 import com.soundfield.tester.ui.theme.AcousticColors
 import com.soundfield.tester.viewmodel.SoundFieldUiState
 import kotlin.math.exp
@@ -120,16 +122,18 @@ fun SignalGeneratorScreen(
                         color = AcousticColors.TextSecondary,
                         fontSize = 13.sp
                     )
+                    val (sineVal, sineUnit) = formatFrequencySplit(state.sineFrequencyHz)
                     Text(
-                        text = if (state.sineFrequencyHz >= 1000f) {
-                            "${"%.2f".format(state.sineFrequencyHz / 1000f)} kHz"
-                        } else {
-                            "${"%.0f".format(state.sineFrequencyHz)} Hz"
-                        },
+                        text = "$sineVal $sineUnit",
                         color = AcousticColors.Cyan,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp
+                        style = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
@@ -197,16 +201,18 @@ fun SignalGeneratorScreen(
                             color = AcousticColors.TextSecondary,
                             fontSize = 12.sp
                         )
+                        val (swVal, swUnit) = formatFrequencySplit(state.currentSweepFreqHz)
                         Text(
-                            text = if (state.currentSweepFreqHz >= 1000f) {
-                                "${"%.2f".format(state.currentSweepFreqHz / 1000f)} kHz"
-                            } else {
-                                "${"%.0f".format(state.currentSweepFreqHz)} Hz"
-                            },
+                            text = "$swVal $swUnit",
                             color = AcousticColors.Cyan,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
+                            style = TextStyle(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))

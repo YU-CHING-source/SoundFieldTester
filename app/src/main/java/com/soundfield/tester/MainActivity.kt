@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,17 +56,20 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.soundfield.tester.model.AudioSourceOption
 import com.soundfield.tester.model.TestMode
 import com.soundfield.tester.ui.components.OptionPill
 import com.soundfield.tester.ui.screens.RtaScreen
 import com.soundfield.tester.ui.screens.Rt60Screen
 import com.soundfield.tester.ui.screens.SettingsScreen
 import com.soundfield.tester.ui.screens.SignalGeneratorScreen
+import com.soundfield.tester.ui.screens.SoundFieldScreen
 import com.soundfield.tester.ui.screens.SplScreen
 import com.soundfield.tester.ui.theme.AcousticColors
 import com.soundfield.tester.ui.theme.SoundFieldTheme
@@ -85,6 +89,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+private val BOTTOM_NAV_MODES = listOf(
+    TestMode.SOUND_FIELD,
+    TestMode.RTA_SPECTRUM,
+    TestMode.SPL_METER,
+    TestMode.RT60_DECAY,
+    TestMode.SIGNAL_GEN
+)
 
 @Composable
 fun SoundFieldApp(
@@ -127,7 +139,7 @@ fun SoundFieldApp(
                 containerColor = AcousticColors.BgCard,
                 tonalElevation = 0.dp
             ) {
-                TestMode.entries.forEach { mode ->
+                BOTTOM_NAV_MODES.forEach { mode ->
                     NavigationBarItem(
                         selected = state.selectedMode == mode,
                         onClick = { viewModel.selectMode(mode) },
@@ -141,7 +153,9 @@ fun SoundFieldApp(
                             Text(
                                 text = mode.shortTitle,
                                 fontSize = 10.5.sp,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         },
                         colors = NavigationBarItemDefaults.colors(
@@ -169,6 +183,14 @@ fun SoundFieldApp(
                 )
             } else {
                 when (state.selectedMode) {
+                    TestMode.SOUND_FIELD -> SoundFieldScreen(
+                        state = state,
+                        onSelectHazePersistence = viewModel::selectHazePersistence,
+                        onResetHaze = viewModel::resetSpatialHaze,
+                        onSwitchToCamcorderStereo = {
+                            viewModel.selectAudioSource(AudioSourceOption.CAMCORDER)
+                        }
+                    )
                     TestMode.RTA_SPECTRUM -> RtaScreen(
                         state = state,
                         onSelectViewStyle = viewModel::selectRtaViewStyle,
@@ -200,6 +222,7 @@ fun SoundFieldApp(
                     TestMode.SETTINGS -> SettingsScreen(
                         state = state,
                         onSelectAudioSource = viewModel::selectAudioSource,
+                        onTogglePreferStereo = viewModel::togglePreferStereo,
                         onSelectFftSize = viewModel::selectFftSize,
                         onSetCalibrationOffset = viewModel::setCalibrationOffset
                     )
@@ -247,52 +270,93 @@ private fun TopInstrumentBar(
                         text = "SoundField 音場測試",
                         color = AcousticColors.TextPrimary,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
+                        fontSize = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Spacer(modifier = Modifier.height(2.dp))
+                val chTag = if (state.activeChannelCount >= 2) "STEREO" else "MONO"
                 Text(
-                    text = "${state.activeAudioSource.name} · ${state.activeSampleRate / 1000}kHz · FFT ${state.fftSize}",
+                    text = "${state.activeAudioSource.name} · $chTag · ${state.activeSampleRate / 1000}kHz · FFT ${state.fftSize}",
                     color = AcousticColors.TextSecondary,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            // Freeze / Live toggle button
+            Spacer(modifier = Modifier.width(8.dp))
+
             Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        if (state.isDisplayFrozen) AcousticColors.Amber.copy(alpha = 0.2f)
-                        else AcousticColors.BgElevated
-                    )
-                    .border(
-                        1.dp,
-                        if (state.isDisplayFrozen) AcousticColors.Amber else AcousticColors.Border,
-                        RoundedCornerShape(10.dp)
-                    )
-                    .clickable(onClick = onToggleFreeze)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (state.isDisplayFrozen) Icons.Default.PlayArrow else Icons.Default.Pause,
-                    contentDescription = "凍結畫面",
-                    tint = if (state.isDisplayFrozen) AcousticColors.Amber else AcousticColors.TextPrimary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = if (state.isDisplayFrozen) "繼續" else "凍結",
-                    color = if (state.isDisplayFrozen) AcousticColors.Amber else AcousticColors.TextPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
-                )
+                // Settings button
+                val isSettings = state.selectedMode == TestMode.SETTINGS
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isSettings) AcousticColors.Cyan.copy(alpha = 0.2f)
+                            else AcousticColors.BgElevated
+                        )
+                        .border(
+                            1.dp,
+                            if (isSettings) AcousticColors.Cyan else AcousticColors.Border,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable { onSelectMode(TestMode.SETTINGS) }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "設定與校準",
+                        tint = if (isSettings) AcousticColors.Cyan else AcousticColors.TextPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                // Freeze / Live toggle button
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (state.isDisplayFrozen) AcousticColors.Amber.copy(alpha = 0.2f)
+                            else AcousticColors.BgElevated
+                        )
+                        .border(
+                            1.dp,
+                            if (state.isDisplayFrozen) AcousticColors.Amber else AcousticColors.Border,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable(onClick = onToggleFreeze)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (state.isDisplayFrozen) Icons.Default.PlayArrow else Icons.Default.Pause,
+                        contentDescription = "凍結畫面",
+                        tint = if (state.isDisplayFrozen) AcousticColors.Amber else AcousticColors.TextPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (state.isDisplayFrozen) "繼續" else "凍結",
+                        color = if (state.isDisplayFrozen) AcousticColors.Amber else AcousticColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
 
-        // Scrollable quick mode option selector pills
+        // Scrollable quick mode option selector pills (all 6 modes)
         Spacer(modifier = Modifier.height(10.dp))
         Row(
             modifier = Modifier
@@ -326,7 +390,10 @@ private fun TopInstrumentBar(
                     text = "正在輸出測試訊號：${state.signalType.label} (${"%.0f".format(state.signalGainDbfs)} dBFS)",
                     color = AcousticColors.Emerald,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 Row(
                     modifier = Modifier
@@ -405,7 +472,7 @@ private fun PermissionRequiredPlaceholder(
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "本工具僅在裝置端即時分析麥克風收音頻譜、音壓與殘響時間，不會錄製或上傳任何音訊資料。",
+            text = "本工具僅在裝置端即時分析麥克風收音頻譜、空間音場、音壓與殘響時間，不會錄製或上傳任何音訊資料。",
             color = AcousticColors.TextSecondary,
             fontSize = 13.sp,
             lineHeight = 19.sp
@@ -425,6 +492,7 @@ private fun PermissionRequiredPlaceholder(
 
 private fun modeIcon(mode: TestMode): ImageVector {
     return when (mode) {
+        TestMode.SOUND_FIELD -> Icons.Default.TrackChanges
         TestMode.RTA_SPECTRUM -> Icons.Default.Equalizer
         TestMode.SPL_METER -> Icons.Default.Speed
         TestMode.RT60_DECAY -> Icons.Default.Waves

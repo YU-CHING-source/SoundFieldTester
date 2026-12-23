@@ -71,4 +71,34 @@ class AcousticDspTest {
         assertEquals(targetRt60.toFloat(), result.broadbandRt60!!, 0.08f)
         assertTrue("Expected high R^2 fit, got ${result.rSquared}", result.rSquared > 0.95f)
     }
+
+    @Test
+    fun spatialProcessorMeasuresStereoCorrelationAndBalance() {
+        val processor = SpatialFieldProcessor()
+        val n = 1024
+        val thirdOctave = FloatArray(31) { -45f }
+
+        // Inverted phase right channel (R = -L) -> correlation approaches -1.0 and width approaches 100%
+        val left = FloatArray(n) { i -> sin(2.0 * PI * 440.0 * i / 48000.0).toFloat() * 0.5f }
+        val rightInverted = FloatArray(n) { i -> -left[i] }
+
+        var snap = processor.process(left, rightInverted, n, true, thirdOctave, 94f, 0.85f)
+        repeat(15) {
+            snap = processor.process(left, rightInverted, n, true, thirdOctave, 94f, 0.85f)
+        }
+        assertTrue("Expected true stereo detection", snap.isTrueStereo)
+        assertTrue("Expected negative correlation, got ${snap.correlation}", snap.correlation < -0.85f)
+        assertTrue("Expected high spatial width, got ${snap.widthPercent}", snap.widthPercent > 80f)
+
+        // Right-panned in-phase signal (R > L) -> positive balance
+        processor.reset()
+        val rightLouder = FloatArray(n) { i -> left[i] * 2.0f }
+        repeat(15) {
+            snap = processor.process(left, rightLouder, n, true, thirdOctave, 94f, 0.85f)
+        }
+        assertTrue("Expected positive right balance, got ${snap.balance}", snap.balance > 0.25f)
+        assertTrue("Expected positive correlation, got ${snap.correlation}", snap.correlation > 0.85f)
+        assertEquals(SpatialFieldProcessor.POLAR_SECTORS, snap.polarHaze.size)
+        assertEquals(SpatialFieldProcessor.BAND_COUNT, snap.freqRingHaze.size)
+    }
 }

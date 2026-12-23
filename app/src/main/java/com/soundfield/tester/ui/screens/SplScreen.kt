@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -84,14 +85,21 @@ fun SplScreen(
                     Text(
                         text = "${"%.1f".format(state.currentSplDb)}",
                         color = envColor,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 58.sp
+                        style = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 58.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Text(
                         text = " dB",
                         color = AcousticColors.TextSecondary,
                         fontSize = 20.sp,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(bottom = 11.dp)
                     )
                 }
@@ -99,8 +107,13 @@ fun SplScreen(
                 Text(
                     text = "原始訊號 ${"%.1f".format(state.currentDbfs)} dBFS（校準偏移 +${"%.1f".format(state.calibrationOffsetDb)} dB）",
                     color = AcousticColors.TextSecondary,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.5.sp
+                    style = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    maxLines = 1,
+                    softWrap = false
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))

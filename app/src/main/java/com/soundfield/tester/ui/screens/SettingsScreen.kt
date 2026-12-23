@@ -37,6 +37,7 @@ import com.soundfield.tester.viewmodel.SoundFieldUiState
 fun SettingsScreen(
     state: SoundFieldUiState,
     onSelectAudioSource: (AudioSourceOption) -> Unit,
+    onTogglePreferStereo: () -> Unit,
     onSelectFftSize: (Int) -> Unit,
     onSetCalibrationOffset: (Float) -> Unit
 ) {
@@ -48,15 +49,16 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Hardware Status Summary
+        val chLabel = if (state.activeChannelCount >= 2) "雙聲道立體聲 (STEREO)" else "單聲道 (MONO)"
         SectionCard(
             title = "裝置音訊硬體狀態",
-            subtitle = "即時取樣率：${state.activeSampleRate} Hz · 實際輸入源：${state.activeAudioSource.label}"
+            subtitle = "取樣率：${state.activeSampleRate} Hz · 聲道：$chLabel · 來源：${state.activeAudioSource.label}"
         ) {
             val supportColor = if (state.supportsUnprocessedHardware) AcousticColors.Emerald else AcousticColors.Amber
             val supportText = if (state.supportsUnprocessedHardware) {
                 "此裝置宣告支援 AudioSource.UNPROCESSED（可繞過系統 AGC 與降噪）"
             } else {
-                "此裝置未回報原生支援 UNPROCESSED，若測試異常建議改選 Voice Recognition"
+                "此裝置未回報原生支援 UNPROCESSED，若測試異常建議改選 Camcorder 或 Voice Recognition"
             }
             Text(
                 text = supportText,
@@ -64,6 +66,27 @@ fun SettingsScreen(
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp
             )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "優先啟用雙麥立體聲（供空間音場雷達使用）",
+                    color = AcousticColors.TextSecondary,
+                    fontSize = 12.5.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                OptionPill(
+                    label = if (state.preferStereoCapture) "已開啟" else "僅單麥",
+                    selected = state.preferStereoCapture,
+                    onClick = onTogglePreferStereo,
+                    accentColor = AcousticColors.Cyan
+                )
+            }
         }
 
         // Audio Source Selection (Radio Options)

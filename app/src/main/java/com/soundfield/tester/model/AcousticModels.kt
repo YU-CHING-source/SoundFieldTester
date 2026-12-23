@@ -6,6 +6,7 @@ import android.media.MediaRecorder
  * Main selectable acoustic measurement modes in the app.
  */
 enum class TestMode(val title: String, val shortTitle: String, val subtitle: String) {
+    SOUND_FIELD("空間音場 (Halo)", "空間音場", "360° 音場雷達、頻段能量環、相位相關與寬幅頻譜"),
     RTA_SPECTRUM("頻譜與駐波 (RTA)", "頻譜 RTA", "即時 1/3 倍頻程、FFT 曲線與瀑布圖"),
     SPL_METER("音量與底噪 (SPL)", "音量 SPL", "dBA / dBC / dBZ 音壓計與環境底噪統計"),
     RT60_DECAY("殘響時間 (RT60)", "殘響 RT60", "拍手 / 脈衝法測量空間混響與各頻段衰減"),
@@ -26,15 +27,15 @@ enum class AudioSourceOption(
         "Unprocessed (原始未處理)",
         "繞過系統 AGC 與降噪，最接近真實音場（需硬體支援）"
     ),
+    CAMCORDER(
+        MediaRecorder.AudioSource.CAMCORDER,
+        "Camcorder (錄影雙麥)",
+        "最容易啟用手機上下雙麥立體聲，且較少通話降噪干預"
+    ),
     VOICE_RECOGNITION(
         MediaRecorder.AudioSource.VOICE_RECOGNITION,
         "Voice Recognition (低干預)",
-        "若機型不支援 Unprocessed 時的最佳替代來源"
-    ),
-    CAMCORDER(
-        MediaRecorder.AudioSource.CAMCORDER,
-        "Camcorder (錄影麥克風)",
-        "通常使用機身主/上方麥克風，較少人聲通話濾波"
+        "若機型不支援 Unprocessed 時的穩定低干預替代來源"
     ),
     MIC(
         MediaRecorder.AudioSource.MIC,
@@ -66,6 +67,12 @@ enum class SmoothingSpeed(val label: String, val alpha: Float) {
     SLOW("慢", 0.12f)
 }
 
+enum class HazePersistence(val label: String, val decay: Float) {
+    SHORT("短殘影", 0.72f),
+    MEDIUM("中殘影", 0.86f),
+    LONG("長殘影", 0.94f)
+}
+
 enum class SignalType(val label: String, val description: String) {
     PINK_NOISE("粉紅噪音", "每倍頻程等能量 (-3 dB/oct)，RTA 音場量測標準訊號"),
     WHITE_NOISE("白噪音", "每赫茲等能量，高頻能量較強"),
@@ -84,6 +91,22 @@ enum class Rt60Phase(val label: String) {
 data class RoomModePeak(
     val frequencyHz: Float,
     val levelDb: Float
+)
+
+data class SpatialFieldSnapshot(
+    val isTrueStereo: Boolean = false,
+    val correlation: Float = 0f,          // -1.0 (out of phase) to +1.0 (in phase)
+    val balance: Float = 0f,              // -1.0 (left) to +1.0 (right)
+    val widthPercent: Float = 0f,         // 0..100% spatial envelopment / side ratio
+    val dominantAngleDeg: Float = 0f,     // -180..180 deg (0 = front center)
+    val leftSpl: Float = 0f,
+    val rightSpl: Float = 0f,
+    val midSpl: Float = 0f,
+    val sideSpl: Float = 0f,
+    val polarHaze: List<Float> = List(36) { 0f },       // 36 angular sectors (0..1 intensity)
+    val freqRingHaze: List<Float> = List(6) { 0f },     // 6 concentric freq rings (Sub..Air, 0..1)
+    val bandMetersSpl: List<Float> = List(6) { 0f },    // 6 vertical band meters (dB SPL)
+    val bandPeaksSpl: List<Float> = List(6) { 0f }      // 6 vertical band peak holds (dB SPL)
 )
 
 data class AcousticAnalysisFrame(

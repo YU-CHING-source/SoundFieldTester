@@ -8,14 +8,17 @@ import com.soundfield.tester.audio.AudioCaptureEngine
 import com.soundfield.tester.audio.SignalGeneratorEngine
 import com.soundfield.tester.dsp.FftProcessor
 import com.soundfield.tester.dsp.Rt60Analyzer
+import com.soundfield.tester.dsp.SpatialFieldProcessor
 import com.soundfield.tester.model.AudioSourceOption
 import com.soundfield.tester.model.FrequencyWeighting
+import com.soundfield.tester.model.HazePersistence
 import com.soundfield.tester.model.RoomModePeak
 import com.soundfield.tester.model.RtaViewStyle
 import com.soundfield.tester.model.Rt60MeasurementResult
 import com.soundfield.tester.model.Rt60Phase
 import com.soundfield.tester.model.SignalType
 import com.soundfield.tester.model.SmoothingSpeed
+import com.soundfield.tester.model.SpatialFieldSnapshot
 import com.soundfield.tester.model.TestMode
 import com.soundfield.tester.model.TimeWeighting
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +32,7 @@ import kotlin.math.log10
 import kotlin.math.pow
 
 data class SoundFieldUiState(
-    val selectedMode: TestMode = TestMode.RTA_SPECTRUM,
+    val selectedMode: TestMode = TestMode.SOUND_FIELD,
     val hasRecordPermission: Boolean = false,
     val isCapturing: Boolean = false,
     val isDisplayFrozen: Boolean = false,
@@ -38,10 +41,16 @@ data class SoundFieldUiState(
     // Audio hardware & calibration settings
     val preferredAudioSource: AudioSourceOption = AudioSourceOption.UNPROCESSED,
     val activeAudioSource: AudioSourceOption = AudioSourceOption.UNPROCESSED,
+    val preferStereoCapture: Boolean = true,
+    val activeChannelCount: Int = 1,
     val supportsUnprocessedHardware: Boolean = false,
     val activeSampleRate: Int = 48000,
     val fftSize: Int = 4096,
     val calibrationOffsetDb: Float = 94.0f,
+
+    // Spatial Sound Field (Halo Vision style) state
+    val hazePersistence: HazePersistence = HazePersistence.MEDIUM,
+    val spatialField: SpatialFieldSnapshot = SpatialFieldSnapshot(),
 
     // SPL Meter state
     val frequencyWeighting: FrequencyWeighting = FrequencyWeighting.A,
@@ -96,6 +105,7 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
     // DSP working state (mutated on audio/DSP thread under dspLock)
     private val dspLock = Any()
     private var fftProcessor = FftProcessor(fftSize = _uiState.value.fftSize, sampleRate = 48000)
+    private val spatialProcessor = SpatialFieldProcessor()
     private var ringBuffer = FloatArray(_uiState.value.fftSize)
     private var ringWritePos = 0
     private var samplesFilled = 0
@@ -134,11 +144,13 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
             ?: AudioSourceOption.UNPROCESSED
         val savedFft = prefs.getInt(KEY_FFT_SIZE, 4096).takeIf { it in listOf(2048, 4096, 8192) } ?: 4096
         val savedCalib = prefs.getFloat(KEY_CALIB_OFFSET, 94.0f).coerceIn(60f, 120f)
+        val savedStereo = prefs.getBoolean(KEY_PREFER_STEREO, true)
         val supportsUnprocessed = captureEngine.isUnprocessedSupported(app)
 
         return SoundFieldUiState(
             preferredAudioSource = savedSource,
             activeAudioSource = savedSource,
+            preferStereoCapture = savedStereo,
             supportsUnprocessedHardware = supportsUnprocessed,
             fftSize = savedFft,
             calibrationOffsetDb = savedCalib
@@ -174,9 +186,11 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
     fun startCapture() {
         if (!_uiState.value.hasRecordPermission) return
         val preferred = _uiState.value.preferredAudioSource
+        val preferStereo = _uiState.value.preferStereoCapture
         captureEngine.start(
             preferredSource = preferred,
-            onStarted = { activeSource, sampleRate, fallbackMsg ->
+            preferStereo = preferStereo,
+            onStarted = { activeSource, sampleRate, channelCount, fallbackMsg ->
                 synchronized(dspLock) {
                     reinitDspBuffersLocked(_uiState.value.fftSize, sampleRate)
                 }
@@ -185,12 +199,13 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
                         isCapturing = true,
                         activeAudioSource = activeSource,
                         activeSampleRate = sampleRate,
+                        activeChannelCount = channelCount,
                         statusMessage = fallbackMsg
                     )
                 }
             },
-            onSamples = { samples, count, sampleRate ->
-                processIncomingAudio(samples, count, sampleRate)
+            onSamples = { monoMix, left, right, frameCount, sampleRate, isStereo ->
+                processIncomingAudio(monoMix, left, right, frameCount, sampleRate, isStereo)
             },
             onError = { err ->
                 _uiState.update {
@@ -203,6 +218,28 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
     fun stopCapture() {
         captureEngine.stop()
         _uiState.update { it.copy(isCapturing = false) }
+    }
+
+    // --- Spatial Sound Field Options ---
+
+    fun selectHazePersistence(persistence: HazePersistence) {
+        _uiState.update { it.copy(hazePersistence = persistence) }
+    }
+
+    fun resetSpatialHaze() {
+        synchronized(dspLock) {
+            spatialProcessor.reset()
+        }
+        _uiState.update { it.copy(spatialField = SpatialFieldSnapshot()) }
+    }
+
+    fun togglePreferStereo() {
+        val next = !_uiState.value.preferStereoCapture
+        prefs.edit().putBoolean(KEY_PREFER_STEREO, next).apply()
+        _uiState.update { it.copy(preferStereoCapture = next) }
+        if (_uiState.value.hasRecordPermission) {
+            startCapture()
+        }
     }
 
     // --- SPL Meter Options ---
@@ -271,7 +308,6 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
         if (!_uiState.value.isCapturing) {
             startCapture()
         }
-        // Stop test signal if playing so it doesn't interfere with clap measurement
         if (signalEngine.isPlaying) {
             stopSignalGenerator()
         }
@@ -392,6 +428,7 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun reinitDspBuffersLocked(fftSize: Int, sampleRate: Int) {
         fftProcessor = FftProcessor(fftSize, sampleRate)
+        spatialProcessor.reset()
         ringBuffer = FloatArray(fftSize)
         orderedFftInput = FloatArray(fftSize)
         ringWritePos = 0
@@ -405,9 +442,16 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
         rt60PreTriggerPos = 0
     }
 
-    private fun processIncomingAudio(samples: FloatArray, count: Int, sampleRate: Int) {
+    private fun processIncomingAudio(
+        monoMix: FloatArray,
+        left: FloatArray,
+        right: FloatArray,
+        count: Int,
+        sampleRate: Int,
+        isStereo: Boolean
+    ) {
         // 1. Feed RT60 state machine first (never frozen while armed/capturing)
-        handleRt60Chunk(samples, count, sampleRate)
+        handleRt60Chunk(monoMix, count, sampleRate)
 
         val currentState = _uiState.value
         if (currentState.isDisplayFrozen) return
@@ -418,12 +462,11 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
         synchronized(dspLock) {
             val n = ringBuffer.size
             for (i in 0 until count) {
-                ringBuffer[ringWritePos] = samples[i]
+                ringBuffer[ringWritePos] = monoMix[i]
                 ringWritePos = (ringWritePos + 1) % n
             }
             samplesFilled = (samplesFilled + count).coerceAtMost(n)
             if (samplesFilled >= n) {
-                // Linearize circular buffer into orderedFftInput
                 val tailLen = n - ringWritePos
                 System.arraycopy(ringBuffer, ringWritePos, orderedFftInput, 0, tailLen)
                 System.arraycopy(ringBuffer, 0, orderedFftInput, tailLen, ringWritePos)
@@ -459,6 +502,7 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
         var logSpecOut: List<Float> = emptyList()
         var logSpecPeakOut: List<Float> = emptyList()
         var waterfallSnapshot: List<FloatArray> = emptyList()
+        var spatialSnapshot = currentState.spatialField
 
         val shouldEmitUi: Boolean
 
@@ -477,7 +521,6 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
             minVal = if (splMin.isFinite()) splMin else splValue
             maxVal = if (splMax.isFinite()) splMax else splValue
 
-            // Append SPL trend history every ~250 ms
             if (nowMs - lastHistoryEmitMs >= 250L) {
                 lastHistoryEmitMs = nowMs
                 if (splHistoryDeque.size >= SPL_HISTORY_POINTS) {
@@ -503,11 +546,21 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
 
+            // Spatial Sound Field (Halo Vision) update on every chunk for fluid animation
+            spatialSnapshot = spatialProcessor.process(
+                left = left,
+                right = right,
+                frameCount = count,
+                isStereoHardware = isStereo,
+                thirdOctaveDbfs = smoothThirdOctave,
+                calibrationOffsetDb = calib,
+                persistenceDecay = currentState.hazePersistence.decay
+            )
+
             shouldEmitUi = (nowMs - lastUiEmitMs) >= 36L // ~27 fps smooth UI updates
             if (shouldEmitUi) {
                 lastUiEmitMs = nowMs
 
-                // Push new waterfall row (in estimated SPL dB)
                 val row = FloatArray(smoothLogSpectrum.size) { idx ->
                     (smoothLogSpectrum[idx] + calib).coerceIn(0f, 130f)
                 }
@@ -531,6 +584,7 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
             }
             _uiState.update { state ->
                 state.copy(
+                    spatialField = spatialSnapshot,
                     currentSplDb = splValue,
                     currentDbfs = rawDbfs,
                     splMinDb = minVal,
@@ -554,7 +608,6 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
         val phase = rt60PhaseInternal
         if (phase == Rt60Phase.IDLE || phase == Rt60Phase.ANALYZED) return
 
-        // Compute chunk RMS & peak
         var sumSq = 0.0
         var peakAbs = 0f
         for (i in 0 until count) {
@@ -576,7 +629,6 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
             when (rt60PhaseInternal) {
                 Rt60Phase.CALIBRATING_NOISE -> {
                     rt60CalibPowers.add(chunkPower)
-                    // Calibrate ambient floor over ~1.0 second
                     val neededChunks = (sampleRate / count.coerceAtLeast(1)).coerceAtLeast(20)
                     progressUpdate = (rt60CalibPowers.size.toFloat() / neededChunks).coerceIn(0f, 1f)
                     if (rt60CalibPowers.size >= neededChunks) {
@@ -590,7 +642,6 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
                 }
 
                 Rt60Phase.ARMED -> {
-                    // Maintain rolling pre-trigger buffer
                     val preLen = rt60PreTriggerBuf.size
                     for (i in 0 until count) {
                         rt60PreTriggerBuf[rt60PreTriggerPos] = samples[i]
@@ -600,7 +651,6 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
                     val margin = _uiState.value.rt60TriggerMarginDb
                     val triggerLevel = (rt60AmbientDbfsInternal + margin).coerceAtLeast(-42f)
                     if (chunkRmsDbfs >= triggerLevel || chunkPeakDbfs >= (triggerLevel + 6f)) {
-                        // Impulse detected! Allocate 2.4s capture buffer and copy pre-trigger audio
                         val totalSamples = (sampleRate * 2.4f).toInt() + preLen
                         rt60CapturedSamples = FloatArray(totalSamples)
                         val tailLen = preLen - rt60PreTriggerPos
@@ -669,5 +719,6 @@ class SoundFieldViewModel(application: Application) : AndroidViewModel(applicati
         private const val KEY_AUDIO_SOURCE = "audio_source"
         private const val KEY_FFT_SIZE = "fft_size"
         private const val KEY_CALIB_OFFSET = "calib_offset"
+        private const val KEY_PREFER_STEREO = "prefer_stereo"
     }
 }

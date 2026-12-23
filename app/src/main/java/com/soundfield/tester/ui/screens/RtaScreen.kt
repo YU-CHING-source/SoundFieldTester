@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +32,7 @@ import com.soundfield.tester.ui.components.OptionPill
 import com.soundfield.tester.ui.components.SectionCard
 import com.soundfield.tester.ui.components.ThirdOctaveRtaCanvas
 import com.soundfield.tester.ui.components.WaterfallCanvas
+import com.soundfield.tester.ui.components.formatFrequencySplit
 import com.soundfield.tester.ui.theme.AcousticColors
 import com.soundfield.tester.viewmodel.SoundFieldUiState
 
@@ -42,6 +44,8 @@ fun RtaScreen(
     onTogglePeakHold: () -> Unit,
     onResetPeakHold: () -> Unit
 ) {
+    val (peakFreqVal, peakFreqUnit) = formatFrequencySplit(state.peakFrequencyHz)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -49,15 +53,15 @@ fun RtaScreen(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Key numeric telemetry
+        // Key numeric telemetry (fixed-height MetricBox + separated Hz/kHz unit prevents layout jumps)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             MetricBox(
                 label = "主峰頻率 (Peak)",
-                value = formatFrequency(state.peakFrequencyHz),
-                unit = "",
+                value = peakFreqVal,
+                unit = peakFreqUnit,
                 accentColor = AcousticColors.Cyan,
                 modifier = Modifier.weight(1f)
             )
@@ -135,51 +139,63 @@ fun RtaScreen(
             }
         }
 
-        // Low-frequency room mode detection card (35 Hz - 300 Hz)
+        // Low-frequency room mode detection card (35 Hz - 300 Hz) with fixed height to prevent jumping
         SectionCard(
             title = "低頻駐波偵測 (35 – 300 Hz)",
             subtitle = "播放粉紅噪音時，若特定低頻持續出現明顯凸峰，即為空間駐波頻率"
         ) {
-            if (state.roomModePeaks.isEmpty()) {
-                Text(
-                    text = "目前低頻段平順，尚未偵測到顯著駐波峰點（建議播放粉紅噪音進行量測）。",
-                    color = AcousticColors.TextSecondary,
-                    fontSize = 12.5.sp
-                )
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    state.roomModePeaks.forEachIndexed { idx, peak ->
-                        Column(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(AcousticColors.Coral.copy(alpha = 0.12f))
-                                .border(1.dp, AcousticColors.Coral.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = "峰點 #${idx + 1}",
-                                color = AcousticColors.TextSecondary,
-                                fontSize = 10.sp
-                            )
-                            Text(
-                                text = "${"%.0f".format(peak.frequencyHz)} Hz",
-                                color = AcousticColors.Coral,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
-                            )
-                            Text(
-                                text = "${"%.1f".format(peak.levelDb)} dB",
-                                color = AcousticColors.TextPrimary,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.5.sp
-                            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(66.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (state.roomModePeaks.isEmpty()) {
+                    Text(
+                        text = "目前低頻段平順，尚未偵測到顯著駐波峰點（建議播放粉紅噪音進行量測）。",
+                        color = AcousticColors.TextSecondary,
+                        fontSize = 12.5.sp
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        state.roomModePeaks.forEachIndexed { idx, peak ->
+                            Column(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(AcousticColors.Coral.copy(alpha = 0.12f))
+                                    .border(1.dp, AcousticColors.Coral.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "峰點 #${idx + 1}",
+                                    color = AcousticColors.TextSecondary,
+                                    fontSize = 10.sp,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "${"%.0f".format(peak.frequencyHz)} Hz",
+                                    color = AcousticColors.Coral,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = "${"%.1f".format(peak.levelDb)} dB",
+                                    color = AcousticColors.TextPrimary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
@@ -239,14 +255,5 @@ fun RtaScreen(
         }
 
         Spacer(modifier = Modifier.height(12.dp))
-    }
-}
-
-private fun formatFrequency(freqHz: Float): String {
-    if (freqHz <= 1f) return "—"
-    return if (freqHz >= 1000f) {
-        "${"%.2f".format(freqHz / 1000f)} kHz"
-    } else {
-        "${"%.0f".format(freqHz)} Hz"
     }
 }
